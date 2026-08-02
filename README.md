@@ -41,7 +41,7 @@
 После публикации репозитория:
 
 ```bash
-git clone https://github.com/<your-github-username>/kubeadm-vagrant-lab.git
+git clone https://github.com/yd-craft/kubeadm-vagrant-lab.git
 cd kubeadm-vagrant-lab
 ```
 
@@ -86,6 +86,33 @@ network:
 Чтобы сохранить собственные настройки вне Git, скопируйте конфигурацию в `lab-config.local.yml`. Если этот файл существует, Vagrant автоматически использует его; путь можно также задать переменной `LAB_CONFIG`.
 
 При двух control-plane узлах Vagrant выводит предупреждение. Stacked etcd из двух членов не переносит потерю одного члена, поэтому для HA используйте нечётное количество - обычно три. См. [Creating Highly Available Clusters with kubeadm](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/high-availability/).
+
+## Выбор сценария
+
+Готовые профили позволяют выбрать режим и топологию без изменения основного `lab-config.yml`:
+
+| Профиль | Режим | Топология |
+|---|---|---|
+| `examples/manual-compact.yml` | Ручная настройка Kubernetes | 1 control plane + 1 worker |
+| `examples/full-compact.yml` | Автоматическая настройка Kubernetes | 1 control plane + 1 worker |
+| `examples/full-ha.yml` | Автоматическая настройка Kubernetes и HAProxy | 3 control plane + 2 worker + load balancer |
+
+Выберите профиль перед запуском Vagrant.
+
+### PowerShell
+
+```powershell
+$env:LAB_CONFIG = "examples/manual-compact.yml"
+vagrant up
+```
+
+### Bash
+
+```bash
+LAB_CONFIG=examples/manual-compact.yml vagrant up
+```
+
+Замените путь на нужный профиль. Используйте тот же `LAB_CONFIG` для последующих команд `vagrant up`, `status`, `ssh` и `destroy`.
 
 ## Быстрый готовый кластер (`full`)
 
@@ -150,13 +177,15 @@ vagrant up node02
 
 ## Учебный режим (`manual`)
 
-Default-конфигурация использует `manual`:
+Конфигурация по умолчанию использует `manual`, поэтому её можно запустить без выбора профиля:
 
 ```bash
 vagrant up
 vagrant status
 vagrant ssh controlplane01
 ```
+
+Явный профиль `examples/manual-compact.yml` создаёт такую же компактную топологию и удобен, если вы всегда выбираете сценарий через `LAB_CONFIG`.
 
 После `vagrant up` настроены только VM, hostname, private IP и `/etc/hosts`. Следующие разделы выполняются вручную на Kubernetes-узлах.
 
