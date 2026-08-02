@@ -8,13 +8,78 @@ readonly SERVICE_CIDR="${4:?service CIDR is required}"
 readonly CALICO_VERSION="${5:?Calico version is required}"
 readonly STATE_DIR="${6:?state directory is required}"
 readonly CRI_SOCKET="unix:///run/containerd/containerd.sock"
+readonly KUBEADM_CONFIG_PATH="/tmp/kubeadm-init.yml"
+readonly API_RETRY_ATTEMPTS=6
+readonly API_RETRY_DELAY_SECONDS=10
 
 install -d -m 0700 "${STATE_DIR}"
+rm -f "${STATE_DIR}/ready"
 
-if [[ ! -f /etc/kubernetes/admin.conf ]]; then
-  installed_version="$(kubeadm version -o short)"
+wait_for_api_server() {
+  local attempt
 
-  cat > /tmp/kubeadm-init.yml <<EOF
+  for ((attempt = 1; attempt <= API_RETRY_ATTEMPTS; attempt++)); do
+    if kubectl get --raw=/readyz >/dev/null 2>&1; then
+      return 0
+    fi
+
+    if ((attempt < API_RETRY_ATTEMPTS)); then
+      echo "Kubernetes API is not ready yet; retrying in ${API_RETRY_DELAY_SECONDS}s (${attempt}/${API_RETRY_ATTEMPTS})" >&2
+      sleep "${API_RETRY_DELAY_SECONDS}"
+    fi
+  done
+
+  echo "Kubernetes API did not become ready after ${API_RETRY_ATTEMPTS} attempts" >&2
+  return 1
+}
+
+create_join_command() {
+  local attempt
+  local output
+
+  for ((attempt = 1; attempt <= API_RETRY_ATTEMPTS; attempt++)); do
+    if output="$(kubeadm token create --ttl 2h --print-join-command)" && [[ "${output}" == kubeadm\ join\ * ]]; then
+      printf '%s\n' "${output}"
+      return 0
+    fi
+
+    if ((attempt < API_RETRY_ATTEMPTS)); then
+      echo "Could not create a kubeadm join command; retrying in ${API_RETRY_DELAY_SECONDS}s (${attempt}/${API_RETRY_ATTEMPTS})" >&2
+      sleep "${API_RETRY_DELAY_SECONDS}"
+    fi
+  done
+
+  echo "Could not create a kubeadm join command after ${API_RETRY_ATTEMPTS} attempts" >&2
+  return 1
+}
+
+upload_certificate_key() {
+  local attempt
+  local output
+  local certificate_key
+
+  for ((attempt = 1; attempt <= API_RETRY_ATTEMPTS; attempt++)); do
+    if output="$(kubeadm init phase upload-certs --upload-certs --config "${KUBEADM_CONFIG_PATH}")"; then
+      certificate_key="$(grep -E '^[a-f0-9]{64}$' <<<"${output}" | tail -n 1 || true)"
+      if [[ -n "${certificate_key}" ]]; then
+        printf '%s\n' "${certificate_key}"
+        return 0
+      fi
+    fi
+
+    if ((attempt < API_RETRY_ATTEMPTS)); then
+      echo "Could not upload control-plane certificates; retrying in ${API_RETRY_DELAY_SECONDS}s (${attempt}/${API_RETRY_ATTEMPTS})" >&2
+      sleep "${API_RETRY_DELAY_SECONDS}"
+    fi
+  done
+
+  echo "Could not upload control-plane certificates after ${API_RETRY_ATTEMPTS} attempts" >&2
+  return 1
+}
+
+installed_version="$(kubeadm version -o short)"
+
+cat > "${KUBEADM_CONFIG_PATH}" <<EOF
 apiVersion: kubeadm.k8s.io/v1beta4
 kind: InitConfiguration
 localAPIEndpoint:
@@ -38,13 +103,16 @@ apiServer:
     - ${NODE_IP}
 EOF
 
-  kubeadm init --config /tmp/kubeadm-init.yml --upload-certs
+if [[ ! -f /etc/kubernetes/admin.conf ]]; then
+  kubeadm init --config "${KUBEADM_CONFIG_PATH}"
 fi
 
 install -d -m 0700 -o vagrant -g vagrant /home/vagrant/.kube
 install -m 0600 -o vagrant -g vagrant /etc/kubernetes/admin.conf /home/vagrant/.kube/config
 
 export KUBECONFIG=/etc/kubernetes/admin.conf
+
+wait_for_api_server
 
 if ! kubectl get customresourcedefinition installations.operator.tigera.io >/dev/null 2>&1; then
   existing_cni_config="$(find /etc/cni/net.d -maxdepth 1 -type f ! -name '.kubernetes-cni-keep' -print -quit 2>/dev/null || true)"
@@ -62,6 +130,10 @@ for existing_cni in weave-net kube-flannel-ds cilium; do
     exit 1
   fi
 done
+
+umask 077
+join_command="$(create_join_command)"
+certificate_key="$(upload_certificate_key)"
 
 if ! kubectl get customresourcedefinition installations.operator.tigera.io >/dev/null 2>&1; then
   kubectl create -f "https://raw.githubusercontent.com/projectcalico/calico/v${CALICO_VERSION}/manifests/v1_crd_projectcalico_org.yaml"
@@ -87,18 +159,15 @@ spec:
         encapsulation: VXLAN
         natOutgoing: Enabled
         nodeSelector: all()
+---
+apiVersion: operator.tigera.io/v1
+kind: APIServer
+metadata:
+  name: default
+spec: {}
 EOF
 
 kubectl apply -f /tmp/calico-installation.yml
-
-umask 077
-join_command="$(kubeadm token create --ttl 2h --print-join-command)"
-certificate_key="$(kubeadm init phase upload-certs --upload-certs | grep -E '^[a-f0-9]{64}$' | tail -n 1)"
-
-if [[ -z "${certificate_key}" ]]; then
-  echo "kubeadm did not return a control-plane certificate key" >&2
-  exit 1
-fi
 
 cat > "${STATE_DIR}/join-worker.sh" <<EOF
 #!/usr/bin/env bash
