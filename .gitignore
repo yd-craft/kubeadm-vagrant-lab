@@ -1,0 +1,23 @@
+# Vagrant machine state and generated bootstrap credentials
+.vagrant/
+.cluster-state/
+
+# Local configuration overrides
+lab-config.local.yml
+.env
+.env.*
+!.env.example
+
+# Kubernetes credentials and private key material
+*.kubeconfig
+admin.conf
+super-admin.conf
+*.key
+*.pem
+
+# Editor and operating-system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,36 @@
+---
+project_name: kubeadm-vagrant-lab
+mode: full
+
+box:
+  name: ubuntu/jammy64
+  check_update: true
+
+kubernetes:
+  version: "1.35"
+  calico_version: "3.32.1"
+
+topology:
+  control_planes: 3
+  workers: 2
+
+network:
+  node_subnet: 192.168.77.0/24
+  private_interface: enp0s8
+  control_plane_start: 11
+  worker_start: 21
+  load_balancer: 30
+  api_endpoint: kube-api.local
+  pod_cidr: 10.244.0.0/16
+  service_cidr: 10.96.0.0/12
+
+resources:
+  control_plane:
+    cpus: 2
+    memory_mb: 2048
+  worker:
+    cpus: 2
+    memory_mb: 2048
+  load_balancer:
+    cpus: 1
+    memory_mb: 512
